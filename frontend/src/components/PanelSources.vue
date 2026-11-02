@@ -87,22 +87,29 @@ const rows = computed(() => {
       `${p.title || ''} ${(p.authors || []).join(' ')} ${p.venue || ''}`
         .toLowerCase().includes(q))
   }
-  // Most-cited first inside the current view; then newest, so an unranked tail
-  // does not open with a 2019 paper nobody cited.
-  return [...out].sort((a, b) => (b.cites - a.cites) || ((b.year || 0) - (a.year || 0)))
+  // Most-cited first inside the current view; then by title, so the unranked
+  // tail has a stable order instead of whatever the corpus file happened to
+  // hold. Publication date is deliberately not a key here — see `profile`.
+  return [...out].sort(
+    (a, b) => (b.cites - a.cites) || (a.title || '').localeCompare(b.title || ''),
+  )
 })
 
 /** A one-line profile of the corpus. Every number is counted from what is on
- *  screen, so it cannot drift from the list under it. */
+ *  screen, so it cannot drift from the list under it.
+ *
+ *  The publication-year span this line used to open with is gone, and so is the
+ *  year on each row. A date range says nothing about whether the evidence held
+ *  — the panel's subject is what was read and what survived — and printing it
+ *  invites the corpus to be judged on how recent it looks. `corpus.json` still
+ *  records the field for anything that genuinely needs it. */
 const profile = computed(() => {
   const all = decorated.value
   if (!all.length) return null
-  const years = all.map((p) => p.year).filter(Boolean)
   const preprints = all.filter((p) => p.is_preprint).length
   const sources = {}
   for (const p of all) sources[p.source || 'unknown'] = (sources[p.source || 'unknown'] || 0) + 1
   return {
-    span: years.length ? `${Math.min(...years)}–${Math.max(...years)}` : '—',
     preprints,
     sources: Object.entries(sources).sort((a, b) => b[1] - a[1]),
   }
@@ -157,8 +164,9 @@ const truncated = computed(() =>
         <p v-if="profile"
            class="ml-auto flex flex-wrap items-center gap-x-3 text-[0.72rem]
                   text-ink-dim dark:text-night-dim">
-          <span>{{ profile.span }}</span>
-          <span v-for="[src, n] in profile.sources" :key="src">· {{ n }} {{ src }}</span>
+          <span v-for="([src, n], i) in profile.sources" :key="src">
+            <template v-if="i">· </template>{{ n }} {{ src }}
+          </span>
           <span v-if="profile.preprints">· {{ profile.preprints }} preprints</span>
         </p>
       </div>
@@ -201,7 +209,6 @@ const truncated = computed(() =>
           <div class="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1
                       text-[0.72rem] text-ink-dim dark:text-night-dim">
             <span v-if="p.venue" class="max-w-[22rem] truncate">{{ p.venue }}</span>
-            <span v-if="p.year">· {{ p.year }}</span>
             <span v-if="p.citation_count != null"
                   title="citations, per OpenAlex">· {{ num(p.citation_count) }} cites</span>
             <span v-if="p.read" class="pill bg-accent-soft text-accent dark:text-accent-lite"

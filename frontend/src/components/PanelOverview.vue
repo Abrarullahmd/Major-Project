@@ -29,26 +29,6 @@ const grounding = computed(() =>
 const kept = computed(() => props.result?.counts?.verified ?? null)
 const dropped = computed(() => props.result?.counts?.dropped ?? null)
 
-/** The composition of the verdicts, as one bar. Reads left to right in the
- *  order a claim survives: supported, partial, then the two ways of failing. */
-const composition = computed(() => {
-  const c = props.result?.counts || {}
-  const rows = [
-    { key: 'supported', n: c.supported || 0, cls: 'bg-supported' },
-    { key: 'partial', n: c.partial || 0, cls: 'bg-partial' },
-    { key: 'contradicted', n: c.contradicted || 0, cls: 'bg-contradicted' },
-    {
-      key: 'unsupported',
-      // `dropped` counts everything removed; the contradicted ones are already
-      // named above, so subtracting keeps the bar summing to the total.
-      n: Math.max(0, (c.dropped || 0) - (c.contradicted || 0)),
-      cls: 'bg-unsupported',
-    },
-  ].filter((r) => r.n > 0)
-  const total = rows.reduce((s, r) => s + r.n, 0)
-  return { rows, total }
-})
-
 const status = computed(() => {
   if (props.busy) return { label: 'running', cls: 'bg-replan/15 text-replan dark:text-replan-lite' }
   const s = props.result?.status
@@ -91,8 +71,14 @@ const chain = computed(() =>
     <template v-else>
       <div class="panel-head">
         <div class="min-w-0">
+          <!-- 1, not 0. This panel took the slot `PanelRun` held before the
+               question box moved into the composer, and numbering it 0 left the
+               run view reading 0, 2, 3, 4, 5, 6 with nothing at 1. Numbering it
+               1 closes the gap and keeps every panel number the documents and
+               the acceptance tests already cite — Panel 2 agents, Panel 3
+               evidence, Panel 4 dropped — pointing where it always did. -->
           <h2 class="panel-title">
-            <span class="panel-index">0</span> Run
+            <span class="panel-index">1</span> Run
           </h2>
           <p class="mt-2 max-w-3xl text-[1.02rem] font-medium leading-snug
                     text-ink dark:text-night-fg">
@@ -173,26 +159,12 @@ const chain = computed(() =>
           hint="Share of decomposed claims that survived verification" />
       </div>
 
-      <!-- Verdict composition. The proportions are the argument; the legend
-           carries the counts so the bar does not need to be measured. -->
-      <div v-if="composition.total" class="mt-4">
-        <div class="flex h-2 w-full overflow-hidden rounded-full bg-paper-sunk
-                    dark:bg-night-sunk">
-          <div v-for="r in composition.rows" :key="r.key"
-               class="h-full transition-all duration-700" :class="r.cls"
-               :style="{ width: `${(r.n / composition.total) * 100}%` }"
-               :title="`${r.n} ${r.key}`" />
-        </div>
-        <div class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[0.74rem]
-                    text-ink-dim dark:text-night-dim">
-          <span v-for="r in composition.rows" :key="r.key"
-                class="flex items-center gap-1.5">
-            <span class="h-2 w-2 rounded-full" :class="r.cls" />
-            <b class="font-semibold text-ink dark:text-night-fg">{{ r.n }}</b>
-            {{ r.key }}
-          </span>
-        </div>
-      </div>
+      <!-- The verdict-composition bar and its legend were removed. The four
+           counts it split are already on the page: `kept` and `dropped` are
+           tiles above it, and every individual verdict is named in the claim
+           list with its evidence, so the bar restated a total without adding a
+           fact. `counts` still carries the breakdown for anything that wants
+           it. -->
 
       <!-- The "Cost" strip (LLM calls, cache hits, rerank/embed timings, trace
            event count) was removed. It is operator telemetry: it says what the

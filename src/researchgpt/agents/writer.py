@@ -54,6 +54,17 @@ THEME_ORDER: tuple[tuple[str, str], ...] = (
 #: stops fitting usefully in one prompt and citation precision degrades.
 MAX_EVIDENCE_PER_THEME = 14
 
+#: Papers written per LLM call under the 22322 format.
+#:
+#: 🔴 This is a token-budget ceiling, not a preference. Each paper costs
+#: eleven sentences, and the one section of run 20260915T091434Z-cc2a9733 that
+#: produced the full eleven ran 7,685 chars (~1,900 tokens) for five papers.
+#: MAX_COMPLETION_TOKENS is 3,072, so five is the most that fits with margin -
+#: a sixth risks truncation, and a truncated block loses its closing citations,
+#: which the uncited-prose guard then rejects outright. Papers beyond this go
+#: into a further section rather than a longer one.
+PAPERS_PER_SECTION = 5
+
 #: Output budget for one section. Larger than the extractor's because this
 #: writes prose, not a small JSON object: M1's "Methods and Architectures"
 #: section came back at 6,751 characters (~1,690 tokens).
@@ -92,9 +103,11 @@ _UNCITED_RETRY = """Your previous section contained NO [n] citations at all.
 
 Every factual sentence must carry at least one [n] marker pointing at the
 numbered EVIDENCE above. Do not write a numbered chapter outline; write cited
-prose. If you cannot support a sentence from the evidence, delete the sentence.
+prose. If you cannot support a sentence from the evidence, replace it with one
+you can support from that paper's evidence - do not drop it, the 22322
+sentence counts must hold.
 
-Rewrite the section now, with citations."""
+Rewrite the section now, keeping one 22322 block per paper, with citations."""
 
 
 class Writer(Agent):
@@ -160,6 +173,26 @@ class Writer(Agent):
         cleaned = re.sub(r" +([.,;:])", r"\1", cleaned)
         return cleaned, dropped, used
 
+    @staticmethod
+    def _body_citations(text: str, n_sources: int) -> set[int]:
+        """Resolvable `[n]` markers in PROSE only - heading lines do not count.
+
+        🔴 The uncited-prose guard must not be satisfiable by a heading. Run
+        20260915T091434Z-cc2a9733 wrote two sections with zero inline citations
+        and still recorded ``sources_cited: 5, citations_dropped: 0``, because
+        the per-paper headings carried the evidence number and
+        :meth:`_resolve_citations` counts every ``[n]`` in the text. The guard
+        read clean while shipping exactly the prose it exists to reject, so it
+        now counts only markers the model put in sentences.
+        """
+        prose = "\n".join(
+            line for line in text.splitlines() if not line.lstrip().startswith("#")
+        )
+        return {
+            n for n in (int(m.group(1)) for m in _CITE.finditer(prose))
+            if 1 <= n <= n_sources
+        }
+
     # -- run ---------------------------------------------------------------
 
     def run(self, state: ReviewState) -> dict[str, Any]:
@@ -180,21 +213,30 @@ class Writer(Agent):
         # Facet -> the papers that answered its sub-questions. Without a
         # per-paper facet label, every paper is eligible for every theme and
         # the reranked order decides which ones a section actually gets.
-        facets = {sq.facet for sq in state.get("sub_questions") or []}
-        themes = [(f, title) for f, title in THEME_ORDER if f in facets] or [
-            ("method", "Findings")
-        ]
+        # 🔴 One block per paper, ONCE. The facet themes are deliberately not
+        # used to shape sections any more: under the 22322 format every theme
+        # was handed the same paper list and rewrote all of it, so run
+        # 20260915T091434Z-cc2a9733 emitted each of its 5 papers three times -
+        # 15 blocks and ~33 sentences per paper for a format that specifies
+        # eleven. Themes still describe the corpus (the Critic's coverage
+        # report reads them); they no longer multiply the prose.
+        batches = [papers[i:i + PAPERS_PER_SECTION]
+                   for i in range(0, len(papers), PAPERS_PER_SECTION)]
 
         sections: dict[str, str] = {}
         theme_meta: list[dict[str, Any]] = []
         global_sources: list[Paper] = []
 
-        for facet, heading in themes:
-            subset = papers[:MAX_EVIDENCE_PER_THEME]
+        for batch_no, subset in enumerate(batches, 1):
             if not subset:
                 continue
+            facet = "review"
+            heading = ("Existing Approaches" if len(batches) == 1
+                       else f"Existing Approaches ({batch_no})")
             evidence, cited = self._evidence_block(subset, insights)
-            prompt = load("writer_v1", theme=f"{heading} - {facet}", evidence=evidence)
+            prompt = load("writer_v1",
+                          theme=f"{heading} - one 22322 block per paper",
+                          evidence=evidence)
             try:
                 raw = self._llm.complete(prompt, max_tokens=MAX_COMPLETION_TOKENS)
             except Exception as exc:
@@ -205,8 +247,10 @@ class Writer(Agent):
 
             text, dropped, used = self._resolve_citations(raw.strip(), len(cited))
 
+            body_used = self._body_citations(text, len(cited))
+
             # Retry once if the model wrote prose and forgot to cite anything.
-            if not used and len(text) >= MIN_CITED_SECTION_CHARS:
+            if not body_used and len(text) >= MIN_CITED_SECTION_CHARS:
                 self._emit("section_uncited_retry",
                            {"theme": heading, "chars": len(text)}, iteration)
                 try:
@@ -216,6 +260,7 @@ class Writer(Agent):
                     )
                     text, dropped, used = self._resolve_citations(
                         raw.strip(), len(cited))
+                    body_used = self._body_citations(text, len(cited))
                 except Exception as exc:
                     self._emit("section_failed",
                                {"theme": heading,
@@ -223,7 +268,7 @@ class Writer(Agent):
                                iteration)
                     continue
 
-            if not used and len(text) >= MIN_CITED_SECTION_CHARS:
+            if not body_used and len(text) >= MIN_CITED_SECTION_CHARS:
                 # Still uncited after an explicit correction. Drop it: the
                 # Verifier drops unsupported claims, so the Writer must not
                 # emit unsupported sections.
@@ -253,9 +298,11 @@ class Writer(Agent):
             sections[heading] = text
             theme_meta.append({"facet": facet, "heading": heading,
                                "sources_offered": len(cited), "sources_cited": len(used),
+                               "sources_cited_in_prose": len(body_used),
                                "citations_dropped": dropped})
             self._emit("section_written",
                        {"theme": heading, "chars": len(text), "sources_cited": len(used),
+                        "sources_cited_in_prose": len(body_used),
                         "citations_dropped": dropped}, iteration)
 
         if not sections:
