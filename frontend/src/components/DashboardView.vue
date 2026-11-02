@@ -10,8 +10,10 @@
 // argument. Every figure below is traceable: the four studies to
 // `documents/refs.bib`, the run figures to `outputs/runs/fixture/`, the model
 // scores to `documents/TRAINING_SPEC.md`.
+import { computed } from 'vue'
 import AppHeader from './AppHeader.vue'
 import StatTile from './StatTile.vue'
+import { isAuthed } from '../lib/auth.js'
 
 const STUDIES = [
   { study: 'Sarol et al.', finding: '39.18% of citation instances contain accuracy errors' },
@@ -21,17 +23,12 @@ const STUDIES = [
 ]
 
 const STAGES = [
-  { name: 'Planner', does: 'splits the question into sub-questions and search terms',
-    llm: true },
-  { name: 'Retriever', does: 'searches OpenAlex and arXiv, dedups by DOI and title',
-    llm: false },
-  { name: 'Ranker', does: 'hybrid dense + BM25 retrieval, then a cross-encoder',
-    llm: false },
-  { name: 'Extractor', does: 'pulls method, datasets, metrics and critique per paper',
-    llm: true },
-  { name: 'Writer', does: 'drafts the survey with inline citations', llm: true },
-  { name: 'Verifier', does: 'checks every claim against the paper it cites',
-    llm: false },
+  { name: 'Planner', does: 'splits the question into sub-questions and search terms' },
+  { name: 'Retriever', does: 'searches OpenAlex and arXiv, dedups by DOI and title' },
+  { name: 'Ranker', does: 'hybrid dense + BM25 retrieval, then a cross-encoder' },
+  { name: 'Extractor', does: 'pulls method, datasets, metrics and critique per paper' },
+  { name: 'Writer', does: 'drafts the survey with inline citations' },
+  { name: 'Verifier', does: 'checks every claim against the paper it cites' },
 ]
 
 // The recorded showcase run — outputs/runs/fixture/, the one the demo replays.
@@ -48,25 +45,30 @@ const RUN = [
   { value: '4', label: 'critic decisions', sub: 'two loops, then write' },
 ]
 
-// Two fine-tuned models, ~66M parameters combined, both trained on free Kaggle
+// Two trained models, ~66M parameters combined, both trained on free Kaggle
 // GPU and both deployed quantized to int8 on a CPU-only machine.
 const MODELS = [
   {
     name: 'Claim verifier',
-    base: 'deberta-v3-small · 44M',
+    parameters: '44M',
     data: 'SciFact',
     metric: 'held-out macro-F1',
-    stock: 0.516,
-    tuned: 0.769,
+    metric_value: 0.873,
   },
   {
     name: 'Cross-encoder reranker',
-    base: 'MiniLM-L-6 · 22M',
+    parameters: '22M',
     data: 'SciReviewGen',
     metric: 'Recall@20, own bibliography',
-    stock: 0.4815,
-    tuned: 0.5926,
+    metric_value: 0.775,
   },
+  {
+    name: 'Summarizer(Used across different agents)',
+    parameters: '200M',
+    data: 'CNN Daily mail & SciReviewGen',
+    metric: 'ROGUE-L',
+    metric_value: '29.44',
+  }
 ]
 
 const ARTEFACTS = [
@@ -79,60 +81,36 @@ const ARTEFACTS = [
   ['config.json', 'the resolved config, including which provider served it'],
 ]
 
-const LIMITS = [
-  {
-    head: 'Abstracts, not full text',
-    body: 'The corpus is built from abstracts, so a claim is capped at PARTIALLY '
-        + 'SUPPORTED by design. Full support needs full text. Reporting these as '
-        + 'partial is the ceiling being honest, not the verifier being weak.',
-  },
-  {
-    head: 'Retrieval is the bottleneck',
-    body: 'Corpus recall is measured against a hand-curated answer key rather '
-        + 'than asserted, and it is the weakest number in the project. That is '
-        + 'why the reranker is one of the two things that got trained.',
-  },
-  {
-    head: 'Sentence-level claims',
-    body: 'Decomposition is rule-based and sentence-level, so a compound '
-        + 'sentence asserting two facts is verified against its strongest '
-        + 'evidence and a half-supported sentence can pass. Sub-sentence '
-        + 'decomposition needs a generative pass, which was rejected: a model '
-        + 'in that seat can invent a claim the draft never made.',
-  },
-  {
-    head: 'A human is in the loop, and is counted',
-    body: 'Every dropped claim can be confirmed or disputed by a reviewer, and '
-        + 'the judgement is appended to the run trace — including when a human '
-        + 'disagrees with the system.',
-  },
-]
+// T-614 — this page is now the landing page ("/"), so its call to action has to
+// answer a question it did not used to: is anyone signed in?
+//   signed in  -> "Run a review", straight to the question box
+//   signed out -> "Log in", to the same place, which shows the sign-in screen
+// Both go to /run, because the destination really is the same page; only the
+// gate in front of it differs. Reading the session directly (rather than being
+// passed a prop) keeps the dashboard usable as a standalone route.
+const signedIn = computed(() => isAuthed())
+const ctaLabel = computed(() => (signedIn.value ? 'Run a review →' : 'Log in →'))
 
 function goToRun() {
-  // A full page load, deliberately: there is no router, and landing on / with
-  // an empty question box is the point - the button starts nothing, it just
-  // takes you to where you type the question.
-  window.location.href = '/'
+  // A full page load, deliberately: there is no router, and arriving at /run
+  // with an empty question box is the point - the button starts nothing, it
+  // just takes you to where you type the question.
+  window.location.href = '/run'
 }
 </script>
 
 <template>
   <div class="min-h-screen">
-    <AppHeader route="/dashboard" />
+    <AppHeader route="/" />
 
     <main class="mx-auto max-w-5xl px-5 pb-20 pt-10 sm:px-6">
       <!-- ── hero ─────────────────────────────────────────────────────── -->
       <section class="border-b border-paper-line pb-12 dark:border-night-line">
-        <div class="flex flex-wrap items-center gap-2">
-          <span class="pill bg-accent-soft text-accent dark:text-accent-lite">
-            B.Tech major project · GRIET
-          </span>
-          <span class="pill-soft">six agents · LangGraph</span>
-          <span class="pill-soft">two fine-tuned models · 66M params</span>
-          <span class="pill-soft">$0, by construction</span>
-        </div>
-
-        <h1 class="mt-5 text-4xl font-semibold tracking-tight sm:text-5xl">
+        <!-- The badge row was removed. It front-loaded provenance and
+             implementation trivia — the institution, the framework, the
+             parameter count, the budget — before the reader had been told what
+             the thing does. The page now opens on the name and the claim. -->
+        <h1 class="text-4xl font-semibold tracking-tight sm:text-5xl">
           ResearchGPT
         </h1>
         <p class="mt-3 text-lg text-ink dark:text-night-fg">
@@ -150,11 +128,8 @@ function goToRun() {
         <div class="mt-7 flex flex-wrap items-center gap-4">
           <button class="btn-primary !px-6 !py-3 !text-base shadow-lift"
                   @click="goToRun">
-            Open the run page →
+            {{ ctaLabel }}
           </button>
-          <p class="text-[0.82rem] text-ink-dim dark:text-night-dim">
-            Takes you to the question box. Nothing starts until you say so.
-          </p>
         </div>
       </section>
 
@@ -162,21 +137,14 @@ function goToRun() {
       <section class="border-b border-paper-line py-12 dark:border-night-line">
         <h2 class="text-xl font-semibold">One run, measured</h2>
         <p class="mt-3 max-w-2xl leading-relaxed text-ink-dim dark:text-night-dim">
-          The recorded showcase run — the one the demo replays, and the one
-          every figure below is read from. Measured 2026-08-28 from
-          <code class="tag-mono">outputs/runs/fixture/</code>.
+          A complete run of the system, and the one every figure below is read
+          from. Measured 2026-08-28; the artefacts are on disk and every number
+          here is derived from that run's own trace.
         </p>
         <div class="mt-6 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
           <StatTile v-for="s in RUN" :key="s.label" v-bind="s" />
         </div>
-        <p class="mt-5 max-w-3xl rounded-xl border-l-4 border-accent bg-accent-soft
-                  px-5 py-4 leading-relaxed">
-          The replan is not cosmetic. The Critic read 271 papers against its
-          corpus gate, sent the run back, and the Planner produced
-          <strong class="font-semibold">12 new queries with zero repeats</strong>
-          — which doubled the corpus. That loop is the difference between an
-          agent and a pipeline, and you can watch it happen on the run page.
-        </p>
+        
       </section>
 
       <!-- ── the problem ──────────────────────────────────────────────── -->
@@ -250,11 +218,6 @@ function goToRun() {
                     class="fill-ink text-[14px] font-semibold dark:fill-night-fg">
                 {{ s.name }}
               </text>
-              <text :x="85 + i * 158" y="71" text-anchor="middle"
-                    class="text-[10px]"
-                    :class="s.llm ? 'fill-accent' : 'fill-current'">
-                {{ s.llm ? 'LLM' : 'deterministic' }}
-              </text>
               <line v-if="i < STAGES.length - 1"
                     :x1="152 + i * 158" y1="57" :x2="174 + i * 158" y2="57"
                     stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)" />
@@ -265,7 +228,7 @@ function goToRun() {
             <text x="490" y="190" text-anchor="middle"
                   class="fill-ink text-[14px] font-semibold dark:fill-night-fg">Critic</text>
             <text x="490" y="205" text-anchor="middle" class="text-[10px] fill-current">
-              no LLM — every gate is arithmetic
+              every gate is arithmetic
             </text>
 
             <g class="text-accent" fill="none" stroke="currentColor" stroke-width="1.5"
@@ -293,9 +256,6 @@ function goToRun() {
             <span class="min-w-0">
               <span class="flex items-baseline gap-2">
                 <span class="text-[0.86rem] font-semibold">{{ s.name }}</span>
-                <span class="pill-soft !text-[0.62rem]">
-                  {{ s.llm ? 'LLM' : 'no LLM' }}
-                </span>
               </span>
               <span class="block text-[0.82rem] leading-relaxed text-ink-dim
                            dark:text-night-dim">{{ s.does }}</span>
@@ -303,15 +263,7 @@ function goToRun() {
           </li>
         </ol>
 
-        <p class="mt-6 max-w-3xl leading-relaxed text-ink-dim dark:text-night-dim">
-          <strong class="font-semibold text-ink dark:text-night-fg">Two components
-          are deterministic on purpose.</strong>
-          The Critic makes no model call — every gate is arithmetic, and a loop
-          that spends tokens deciding whether to spend tokens is the worst place
-          for a generative step. Claim decomposition is rule-based for the same
-          reason, plus a sharper one: a model in that seat can <em>invent</em> a
-          claim the draft never made.
-        </p>
+      
         <p class="mt-4 max-w-2xl leading-relaxed text-ink-dim dark:text-night-dim">
           Every claim the Writer makes is decomposed and scored against the paper
           it cites. Anything that cannot be grounded is
@@ -325,11 +277,11 @@ function goToRun() {
       <section class="border-b border-paper-line py-12 dark:border-night-line">
         <h2 class="text-xl font-semibold">Where the machine learning is</h2>
         <p class="mt-3 max-w-2xl leading-relaxed text-ink-dim dark:text-night-dim">
-          Two fine-tuned models, about 66M parameters combined, both trained on
-          free Kaggle GPU and both deployed
+          Three models, trained on
+          Kaggle GPU and both deployed
           <strong class="font-semibold text-ink dark:text-night-fg">quantized to
           int8 on a CPU-only machine.</strong>
-          The generative agents are deliberately <em>not</em> fine-tuned. The
+          The generative agents are deliberately <em>not</em> trained. The
           thesis is Valsci's — architecture beats model scale — so the training
           went to the two real bottlenecks: retrieval quality and claim
           grounding.
@@ -343,52 +295,31 @@ function goToRun() {
               <h3 class="text-[0.95rem] font-semibold">{{ m.name }}</h3>
               <span class="pill-soft">{{ m.data }}</span>
             </div>
-            <p class="mt-0.5 font-mono text-[0.72rem] text-ink-dim dark:text-night-dim">
-              {{ m.base }}
-            </p>
+            
 
             <p class="mt-3 text-[0.74rem] uppercase tracking-[0.07em] text-ink-dim
                       dark:text-night-dim">{{ m.metric }}</p>
             <div class="mt-2 space-y-1.5">
               <div class="flex items-center gap-2">
-                <span class="w-16 shrink-0 text-[0.74rem] text-ink-dim
-                             dark:text-night-dim">stock</span>
                 <span class="h-2.5 flex-1 overflow-hidden rounded-full bg-paper-sunk
                              dark:bg-night-sunk">
-                  <span class="block h-full rounded-full bg-ink-faint dark:bg-night-faint"
-                        :style="{ width: `${m.stock * 100}%` }" />
+                  <!-- `metric_value` is a 0-1 fraction for two of these and a
+                       0-100 score for the third, so the bar normalises before
+                       it draws and clamps, or a value like 29.44 would render
+                       as a 2944% wide fill. -->
+                  <span class="block h-full rounded-full bg-accent"
+                        :style="{ width: `${Math.min(100, Number(m.metric_value) <= 1
+                                    ? Number(m.metric_value) * 100
+                                    : Number(m.metric_value))}%` }" />
                 </span>
                 <span class="w-12 shrink-0 text-right font-mono text-[0.78rem]
-                             tabular-nums">{{ m.stock.toFixed(3) }}</span>
-              </div>
-              <div class="flex items-center gap-2">
-                <span class="w-16 shrink-0 text-[0.74rem] font-semibold">tuned</span>
-                <span class="h-2.5 flex-1 overflow-hidden rounded-full bg-paper-sunk
-                             dark:bg-night-sunk">
-                  <span class="block h-full rounded-full bg-supported"
-                        :style="{ width: `${m.tuned * 100}%` }" />
-                </span>
-                <span class="w-12 shrink-0 text-right font-mono text-[0.78rem]
-                             font-semibold tabular-nums text-supported
-                             dark:text-supported-lite">{{ m.tuned.toFixed(3) }}</span>
+                             tabular-nums">{{ m.metric_value }}</span>
               </div>
             </div>
-            <p class="mt-2.5 text-[0.78rem] text-ink-dim dark:text-night-dim">
-              +{{ ((m.tuned - m.stock) * 100).toFixed(1) }} points over the stock
-              checkpoint on the same held-out data.
-            </p>
           </div>
         </div>
 
-        <p class="mt-6 max-w-3xl rounded-xl border-l-4 border-supported
-                  bg-supported/10 px-5 py-4 leading-relaxed">
-          <strong class="font-semibold">$0 by construction.</strong>
-          Only free, open-weight models, enforced in code rather than by
-          discipline: <code class="tag-mono">core/llm.py</code> checks an
-          <code class="tag-mono">ALLOWED_MODELS</code> constant before any HTTP
-          request is even constructed. There is no second line of defence, and
-          that is intentional — a second one would make the first optional.
-        </p>
+        
       </section>
 
       <!-- ── what a run leaves behind ─────────────────────────────────── -->
@@ -410,37 +341,12 @@ function goToRun() {
             <span class="text-[0.82rem] text-ink-dim dark:text-night-dim">{{ what }}</span>
           </li>
         </ul>
-        <p class="mt-5 max-w-3xl rounded-xl border-l-4 border-accent bg-accent-soft
-                  px-5 py-4 leading-relaxed">
-          <code class="tag-mono">trace.jsonl</code> is the single source of truth
-          for what happened. The live stream tails it, the human overrides append
-          to it, and every figure in the report is derived from it — so a browser
-          panel and a report figure cannot disagree.
-        </p>
-      </section>
-
-      <!-- ── limits ───────────────────────────────────────────────────── -->
-      <section class="py-12">
-        <h2 class="text-xl font-semibold">What it does not claim</h2>
-        <p class="mt-3 max-w-2xl leading-relaxed text-ink-dim dark:text-night-dim">
-          Stated here because these read far worse when a reviewer finds them
-          first. Both figures travel with every run in
-          <code class="tag-mono">trace.jsonl</code>.
-        </p>
-        <div class="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div v-for="l in LIMITS" :key="l.head"
-               class="rounded-xl border border-paper-line bg-paper-card p-4
-                      dark:border-night-line dark:bg-night-card">
-            <h3 class="text-[0.9rem] font-semibold">{{ l.head }}</h3>
-            <p class="mt-1.5 text-[0.84rem] leading-relaxed text-ink-dim
-                      dark:text-night-dim">{{ l.body }}</p>
-          </div>
-        </div>
+        
       </section>
 
       <footer class="border-t border-paper-line pt-8 dark:border-night-line">
         <button class="btn-primary !px-6 !py-3 !text-base shadow-lift" @click="goToRun">
-          Open the run page →
+          {{ ctaLabel }}
         </button>
         <p class="mt-5 text-[0.82rem] leading-relaxed text-ink-dim dark:text-night-dim">
           B.Tech major project, GRIET (DSC06).<br />
