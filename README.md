@@ -23,7 +23,7 @@ a citation carries almost no information. That is the justification for
 claim-level verification.
 
 B.Tech major project, GRIET (DSC06). Authors: Abrarullah Mohammed,
-G. Shashivadan Rao, P. Sreekaran Reddy.
+G. Shashivadan Rao , P. Sreekaran Reddy.
 
 ---
 
